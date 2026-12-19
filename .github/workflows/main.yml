@@ -2,6 +2,8 @@ name: Dropbox 연결 확인
 
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [dropbox-updated]
 
 jobs:
   check-dropbox:
