@@ -5,6 +5,13 @@ on:
   repository_dispatch:
     types: [dropbox-updated]
 
+concurrency:
+  group: dropbox-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
 jobs:
   check-dropbox:
     runs-on: ubuntu-latest
@@ -12,15 +19,15 @@ jobs:
       - name: 저장소 파일 가져오기
         uses: actions/checkout@v4
 
-      - name: Dropbox 토큰 발급 및 폴더 확인
+      - name: Dropbox 목록 가져와서 files.json 업데이트
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
           DROPBOX_FOLDER_PATH: ${{ secrets.DROPBOX_FOLDER_PATH }}
         run: |
-          TOKEN_URL="https://api.dropboxapi.com/oauth2/token"
-          LIST_URL="https://api.dropboxapi.com/2/files/list_folder"
+          TOKEN_URL="https://dropboxapi.com"
+          LIST_URL="https://dropboxapi.com"
 
           KEY=$(printf '%s' "$DROPBOX_APP_KEY" | tr -d '[:space:]')
           SECRET=$(printf '%s' "$DROPBOX_APP_SECRET" | tr -d '[:space:]')
@@ -40,17 +47,25 @@ jobs:
             exit 1
           fi
 
-          echo "토큰 발급 성공! 확인 경로: [$FOLDER]"
           BODY=$(jq -nc --arg path "$FOLDER" '{path: $path}')
           LIST_RESP=$(curl -s -X POST "$LIST_URL" \
             --header "Authorization: Bearer $TOKEN" \
             --header "Content-Type: application/json" \
             --data "$BODY")
 
-          if echo "$LIST_RESP" | jq -e '.entries' >/dev/null 2>&1; then
-            echo "$LIST_RESP" | jq -r '.entries[].name'
-          else
-            echo "폴더 조회 응답:"
+          if ! echo "$LIST_RESP" | jq -e '.entries' >/dev/null 2>&1; then
+            echo "폴더 조회 실패:"
             echo "$LIST_RESP"
             exit 1
           fi
+
+          echo "$LIST_RESP" | jq '[.entries[] | select(.".tag" == "file" and (.name | endswith(".m4a"))) | {name: .name, path: .path_display}] | sort_by(.name)' > files.json
+          cat files.json
+
+      - name: 바뀐 목록 저장소에 반영
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add files.json
+          git diff --cached --quiet || git commit -m "Dropbox 음성 파일 목록 업데이트"
+          git push
