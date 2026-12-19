@@ -19,49 +19,98 @@ jobs:
       - name: 저장소 파일 가져오기
         uses: actions/checkout@v4
 
-      - name: Dropbox 목록 가져와서 files.json 업데이트
+      - name: Dropbox 목록과 재생 링크를 files.json에 저장
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
           DROPBOX_FOLDER_PATH: ${{ secrets.DROPBOX_FOLDER_PATH }}
         run: |
-          HOST="api.""dropboxapi"".com"
-          TOKEN_URL="https://${HOST}/oauth2/token"
-          LIST_URL="https://${HOST}/2/files/list_folder"
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.parse
+          import urllib.request
 
-          KEY=$(printf '%s' "$DROPBOX_APP_KEY" | tr -d '[:space:]')
-          SECRET=$(printf '%s' "$DROPBOX_APP_SECRET" | tr -d '[:space:]')
-          REFRESH=$(printf '%s' "$DROPBOX_REFRESH_TOKEN" | tr -d '[:space:]')
-          FOLDER=$(printf '%s' "$DROPBOX_FOLDER_PATH" | sed 's/^[[:space:]]//;s/[[:space:]]$//;s:/*$::')
-          if [ -n "$FOLDER" ] && [ "${FOLDER#/}" = "$FOLDER" ]; then
-            FOLDER="/$FOLDER"
-          fi
+          api_host = "api." + "dropboxapi" + ".com"
+          token_url = "https://" + api_host + "/oauth2/token"
+          list_url = "https://" + api_host + "/2/files/list_folder"
+          list_links_url = "https://" + api_host + "/2/sharing/list_shared_links"
+          create_link_url = "https://" + api_host + "/2/sharing/create_shared_link_with_settings"
 
-          TOKEN=$(curl -s "$TOKEN_URL" \
-            -d grant_type=refresh_token \
-            -d refresh_token="$REFRESH" \
-            -u "$KEY:$SECRET" | jq -r '.access_token')
+          key = "".join(os.environ["DROPBOX_APP_KEY"].split())
+          secret = "".join(os.environ["DROPBOX_APP_SECRET"].split())
+          refresh = "".join(os.environ["DROPBOX_REFRESH_TOKEN"].split())
+          folder = os.environ["DROPBOX_FOLDER_PATH"].strip().rstrip("/")
+          if folder and not folder.startswith("/"):
+              folder = "/" + folder
 
-          if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
-            echo "토큰 발급 실패"
-            exit 1
-          fi
+          req = urllib.request.Request(
+              token_url,
+              data=urllib.parse.urlencode(
+                  {"grant_type": "refresh_token", "refresh_token": refresh}
+              ).encode(),
+              method="POST",
+          )
+          import base64
+          auth = base64.b64encode(f"{key}:{secret}".encode()).decode()
+          req.add_header("Authorization", f"Basic {auth}")
+          with urllib.request.urlopen(req) as resp:
+              token = json.loads(resp.read().decode())["access_token"]
 
-          BODY=$(jq -nc --arg path "$FOLDER" '{path: $path}')
-          LIST_RESP=$(curl -s -X POST "$LIST_URL" \
-            --header "Authorization: Bearer $TOKEN" \
-            --header "Content-Type: application/json" \
-            --data "$BODY")
+          def dbx_post(url, payload):
+              r = urllib.request.Request(
+                  url,
+                  data=json.dumps(payload).encode(),
+                  method="POST",
+              )
+              r.add_header("Authorization", f"Bearer {token}")
+              r.add_header("Content-Type", "application/json")
+              with urllib.request.urlopen(r) as resp:
+                  return json.loads(resp.read().decode())
 
-          if ! echo "$LIST_RESP" | jq -e '.entries' >/dev/null 2>&1; then
-            echo "폴더 조회 실패:"
-            echo "$LIST_RESP"
-            exit 1
-          fi
+          def to_raw_url(shared_url):
+              parts = urllib.parse.urlsplit(shared_url)
+              qs = urllib.parse.parse_qs(parts.query)
+              qs.pop("dl", None)
+              qs["raw"] = ["1"]
+              return urllib.parse.urlunsplit(
+                  (parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(qs, doseq=True), parts.fragment)
+              )
 
-          echo "$LIST_RESP" | jq '[.entries[] | select(.".tag" == "file" and (.name | endswith(".m4a"))) | {name: .name, path: .path_display}] | sort_by(.name)' > files.json
-          cat files.json
+          def get_or_create_url(path):
+              links = dbx_post(list_links_url, {"path": path, "direct_only": True}).get("links", [])
+              if links:
+                  return to_raw_url(links[0]["url"])
+              try:
+                  created = dbx_post(
+                      create_link_url,
+                      {"path": path, "settings": {"requested_visibility": "public"}},
+                  )
+                  return to_raw_url(created["url"])
+              except urllib.error.HTTPError:
+                  links = dbx_post(list_links_url, {"path": path, "direct_only": True}).get("links", [])
+                  return to_raw_url(links[0]["url"]) if links else ""
+
+          entries = dbx_post(list_url, {"path": folder}).get("entries", [])
+          items = []
+          for entry in entries:
+              if entry.get(".tag") == "file" and entry.get("name", "").endswith(".m4a"):
+                  path = entry["path_display"]
+                  items.append(
+                      {
+                          "name": entry["name"],
+                          "path": path,
+                          "url": get_or_create_url(path),
+                      }
+                  )
+
+          items.sort(key=lambda x: x["name"])
+          with open("files.json", "w", encoding="utf-8") as f:
+              json.dump(items, f, ensure_ascii=False, indent=2)
+          print(f"총 {len(items)}개 파일 저장 완료")
+          PY
 
       - name: 바뀐 목록 저장소에 반영
         run: |
