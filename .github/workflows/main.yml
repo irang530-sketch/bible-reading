@@ -17,16 +17,20 @@ jobs:
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
           DROPBOX_FOLDER_PATH: ${{ secrets.DROPBOX_FOLDER_PATH }}
         run: |
-          TOKEN_URL="https://api.dropboxapi.com/oauth2/token"
+        TOKEN_URL="https://api.dropboxapi.com/oauth2/token"
           LIST_URL="https://api.dropboxapi.com/2/files/list_folder"
 
-          TOKEN=$(curl -s "$TOKEN_URL" \
+          RESP=$(curl -s "$TOKEN_URL" \
             -d grant_type=refresh_token \
             -d refresh_token="$DROPBOX_REFRESH_TOKEN" \
-            -u "$DROPBOX_APP_KEY:$DROPBOX_APP_SECRET" | jq -r '.access_token')
+            -u "$DROPBOX_APP_KEY:$DROPBOX_APP_SECRET")
+
+          TOKEN=$(echo "$RESP" | jq -r '.access_token')
 
           if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
-            echo "토큰 발급 실패: 비밀 이름이나 값을 확인하세요."
+            echo "토큰 발급 실패 응답:"
+            echo "$RESP" | jq '{error, error_description}'
+            echo "비밀 글자 수: KEY=${#DROPBOX_APP_KEY}, SECRET=${#DROPBOX_APP_SECRET}, REFRESH=${#DROPBOX_REFRESH_TOKEN}"
             exit 1
           fi
 
