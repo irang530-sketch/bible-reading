@@ -26,8 +26,9 @@ jobs:
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
           DROPBOX_FOLDER_PATH: ${{ secrets.DROPBOX_FOLDER_PATH }}
         run: |
-          TOKEN_URL="https://dropboxapi.com"
-          LIST_URL="https://dropboxapi.com"
+          HOST="api.""dropboxapi"".com"
+          TOKEN_URL="https://${HOST}/oauth2/token"
+          LIST_URL="https://${HOST}/2/files/list_folder"
 
           KEY=$(printf '%s' "$DROPBOX_APP_KEY" | tr -d '[:space:]')
           SECRET=$(printf '%s' "$DROPBOX_APP_SECRET" | tr -d '[:space:]')
