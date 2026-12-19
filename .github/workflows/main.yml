@@ -19,22 +19,36 @@ jobs:
         run: |
           TOKEN_URL="https://api.dropboxapi.com/oauth2/token"
           LIST_URL="https://api.dropboxapi.com/2/files/list_folder"
-          RESP=$(curl -s "$TOKEN_URL" \
-            -d grant_type=refresh_token \
-            -d refresh_token="$DROPBOX_REFRESH_TOKEN" \
-            -u "$DROPBOX_APP_KEY:$DROPBOX_APP_SECRET")
 
-          TOKEN=$(echo "$RESP" | jq -r '.access_token')
+          KEY=$(printf '%s' "$DROPBOX_APP_KEY" | tr -d '[:space:]')
+          SECRET=$(printf '%s' "$DROPBOX_APP_SECRET" | tr -d '[:space:]')
+          REFRESH=$(printf '%s' "$DROPBOX_REFRESH_TOKEN" | tr -d '[:space:]')
+          FOLDER=$(printf '%s' "$DROPBOX_FOLDER_PATH" | sed 's/^[[:space:]]//;s/[[:space:]]$//;s:/*$::')
+          if [ -n "$FOLDER" ] && [ "${FOLDER#/}" = "$FOLDER" ]; then
+            FOLDER="/$FOLDER"
+          fi
+
+          TOKEN=$(curl -s "$TOKEN_URL" \
+            -d grant_type=refresh_token \
+            -d refresh_token="$REFRESH" \
+            -u "$KEY:$SECRET" | jq -r '.access_token')
 
           if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
-            echo "토큰 발급 실패 응답:"
-            echo "$RESP" | jq '{error, error_description}'
-            echo "비밀 글자 수: KEY=${#DROPBOX_APP_KEY}, SECRET=${#DROPBOX_APP_SECRET}, REFRESH=${#DROPBOX_REFRESH_TOKEN}"
+            echo "토큰 발급 실패"
             exit 1
           fi
 
-          echo "토큰 발급 성공! 폴더 목록을 확인합니다."
-          curl -s -X POST "$LIST_URL" \
+          echo "토큰 발급 성공! 확인 경로: [$FOLDER]"
+          BODY=$(jq -nc --arg path "$FOLDER" '{path: $path}')
+          LIST_RESP=$(curl -s -X POST "$LIST_URL" \
             --header "Authorization: Bearer $TOKEN" \
             --header "Content-Type: application/json" \
-            --data "{\"path\": \"$DROPBOX_FOLDER_PATH\"}" | jq '.entries[]?.name'
+            --data "$BODY")
+
+          if echo "$LIST_RESP" | jq -e '.entries' >/dev/null 2>&1; then
+            echo "$LIST_RESP" | jq -r '.entries[].name'
+          else
+            echo "폴더 조회 응답:"
+            echo "$LIST_RESP"
+            exit 1
+          fi
